@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-No changes yet.
+Added:
+
+- MCP provider for the `material` domain (`anymaterial.mcp_provider`): read-only
+  grades, steel properties, hardening curves, library and material validation.
 
 ## 0.2.0 - 2026-09-03
 
