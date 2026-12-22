@@ -201,14 +201,35 @@ def _grade(grade):
     return grade
 
 
+def _steel_row(arguments):
+    """The owner's table row; a named class must be the one the thickness falls in."""
+
+    from .library import dnv_c208_steel_properties
+
+    grade, thickness = _grade(arguments["grade"]), arguments["thickness_m"]
+    named = arguments.get("thickness_class", "auto")
+    row = dnv_c208_steel_properties(grade, thickness, thickness_class=named)
+    # The owner takes a named row without looking at the thickness.
+    try:
+        own = dnv_c208_steel_properties(grade, thickness)["thickness_class"]
+    except ValueError:
+        own = None
+    if row["thickness_class"] != own:
+        raise Refusal("THICKNESS_OUTSIDE_CLASS", f"{row['thickness_mm']:g} mm is not in the class "
+                      f"{row['thickness_class']!r} mm; omit thickness_class to select by thickness",
+                      path="$.thickness_class", details={"class_of_thickness": own})
+    return row
+
+
 def _library(include_user):
-    """The owner's library and the names that came from the user file."""
+    """The owner's library, the user file if it was read, and the names from it."""
 
     from .library import MaterialLibrary, library, user_library_path
 
     path = user_library_path()
-    names = set(MaterialLibrary.load(path).names) if include_user and path.is_file() else set()
-    return library(include_user=include_user), names
+    read = str(path) if include_user and path.is_file() else None
+    names = set(MaterialLibrary.load(path).names) if read else set()
+    return library(include_user=include_user), read, names
 
 
 def _entry(catalogue, name):
@@ -227,10 +248,9 @@ class _MaterialSession(_Session):
         return _paged(rows, arguments, "grades")
 
     def _do_steel_properties(self, arguments):
-        from .library import STEEL_DENSITY, STEEL_POISSON_RATIO, dnv_c208_steel_properties
+        from .library import STEEL_DENSITY, STEEL_POISSON_RATIO
 
-        raw = dnv_c208_steel_properties(_grade(arguments["grade"]), arguments["thickness_m"],
-                                        thickness_class=arguments.get("thickness_class", "auto"))
+        raw = _steel_row(arguments)
         return {
             **raw,
             "fractile": "low",
@@ -241,7 +261,6 @@ class _MaterialSession(_Session):
 
     def _curve(self, arguments):
         from .curves import curve_from_properties
-        from .library import dnv_c208_steel_properties
         from .spec import build_hardening_curve
 
         sources = [key for key in ("grade", "name", "hardening") if key in arguments]
@@ -255,16 +274,16 @@ class _MaterialSession(_Session):
         if source == "grade":
             if "thickness_m" not in arguments:
                 raise Refusal("BAD_ARGUMENTS", "grade needs thickness_m", path="$.thickness_m")
-            row = dnv_c208_steel_properties(_grade(arguments["grade"]), arguments["thickness_m"],
-                                            thickness_class=arguments.get("thickness_class", "auto"))
+            row = _steel_row(arguments)
             return curve_from_properties(row), {"grade": row["grade"], "thickness_class_mm": row["thickness_class"],
                                                 "source": row["source"]}
         if source == "name":
-            entry = _entry(_library(arguments.get("include_user", True))[0], arguments["name"])
+            catalogue, user_file, _ = _library(arguments.get("include_user", True))
+            entry = _entry(catalogue, arguments["name"])
             curve = entry.spec.hardening_curve()
             if curve is None:
                 raise Refusal("NO_HARDENING_CURVE", f"{entry.name!r} is linear elastic", path="$.name")
-            return curve, {"name": entry.name, "status": entry.status}
+            return curve, {"name": entry.name, "status": entry.status, "user_library": user_file}
         _check_hardening(arguments["hardening"], "$.hardening")
         return build_hardening_curve(arguments["hardening"]), {"descriptor": dict(arguments["hardening"])}
 
@@ -286,7 +305,7 @@ class _MaterialSession(_Session):
 
     def _do_library_list(self, arguments):
         include_user = arguments.get("include_user", True)
-        catalogue, user = _library(include_user)
+        catalogue, user_file, user = _library(include_user)
         found = catalogue.find(**{key: arguments[key] for key in ("category", "status", "nonlinear", "text")
                                   if key in arguments})
         rows = [{"name": entry.name, "category": entry.category, "status": entry.status,
@@ -294,14 +313,15 @@ class _MaterialSession(_Session):
                  "nonlinear": entry.spec.is_nonlinear, "origin": "user" if entry.name in user else "builtin"}
                 for entry in found]
         return {**_paged(rows, arguments, "materials"), "categories": list(catalogue.categories),
-                "include_user": include_user}
+                "include_user": include_user, "user_library": user_file}
 
     def _do_library_get(self, arguments):
-        catalogue, user = _library(arguments.get("include_user", True))
+        catalogue, user_file, user = _library(arguments.get("include_user", True))
         entry = _entry(catalogue, arguments["name"])
         return {
             "material": entry.to_dict(),
             "origin": "user" if entry.name in user else "builtin",
+            "user_library": user_file,
             "is_design_value": entry.is_design_value,
             "units": {"moduli, strengths, stresses": "Pa", "density": "kg/m3", "hardening.thickness": "m"},
         }
@@ -318,6 +338,12 @@ class _MaterialSession(_Session):
             _check_hardening(material["hardening"], "$.material.hardening")
         if "hill" in material and set(material["hill"]) != {"X", "Y", "Z", "S12", "S13", "S23"}:
             raise Refusal("BAD_ARGUMENTS", "hill needs exactly X, Y, Z, S12, S13, S23", path="$.material.hill")
+        # Fields the built material of the other symmetry would silently drop.
+        if "hill" in material and symmetry == "isotropic":
+            raise Refusal("BAD_ARGUMENTS", "hill applies only to an orthotropic material", path="$.material.hill")
+        if material.get("yield_stress") and symmetry == "orthotropic":
+            raise Refusal("BAD_ARGUMENTS", "an orthotropic material does not take yield_stress; use hill",
+                          path="$.material.yield_stress")
         try:
             spec = MaterialSpec.from_dict(material)
             spec.build()
@@ -336,7 +362,8 @@ class _Provider:
         "hardening_curve for RP-C208 steel (low fractile only; a thickness outside the table is refused). "
         "library_list -> library_get for other materials; only status 'tabulated' is a design value, "
         "'measured' is a test mean and 'indicative' a typical figure. The library includes the user's own "
-        "file unless include_user is false. validate checks a description. Nothing is written."
+        "file (set by the user, may be outside the roots, named as user_library) unless include_user is "
+        "false. validate checks a description. Nothing is written."
     )
     operations = OPERATIONS
 

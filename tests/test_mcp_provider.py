@@ -94,3 +94,37 @@ def test_refusals(call, name, arguments, code) -> None:
 def test_thickness_outside_the_table_is_refused(call) -> None:
     with pytest.raises(ValueError, match="outside the built-in"):
         call("steel_properties", grade="S355", thickness_m=1.0)
+
+
+@pytest.mark.parametrize("name, extra", [("steel_properties", {}), ("hardening_curve", {"max_plastic_strain": 0.1})])
+def test_thickness_outside_the_named_class_is_refused(call, name, extra) -> None:
+    for thickness in (0.3, 0.02):
+        with pytest.raises(ValueError) as caught:
+            call(name, grade="S355", thickness_m=thickness, thickness_class="t <= 16", **extra)
+        assert caught.value.code == "THICKNESS_OUTSIDE_CLASS"
+    assert call(name, grade="S355", thickness_m=0.016, thickness_class="t <= 16", **extra)
+
+
+_HILL = {"X": 3e8, "Y": 2e8, "Z": 2.5e8, "S12": 1e8, "S13": 1e8, "S23": 1e8}
+
+
+def test_validate_refuses_what_the_owner_discards(call) -> None:
+    isotropic = {"name": "a", "constants": {"elastic_modulus": 2e11, "poisson_ratio": 0.3}}
+    orthotropic = {"name": "b", "symmetry": "orthotropic", "constants": {
+        **{f"elastic_modulus_{i}": 1e10 for i in (1, 2, 3)},
+        **{f"poisson_ratio_{i}": 0.1 for i in (12, 13, 23)},
+        **{f"shear_modulus_{i}": 4e9 for i in (12, 13, 23)}}}
+    for material, path in ((dict(isotropic, hill=_HILL), "$.material.hill"),
+                           (dict(orthotropic, yield_stress=3e8), "$.material.yield_stress")):
+        with pytest.raises(ValueError) as caught:
+            call("validate", material=material)
+        assert (caught.value.code, caught.value.path) == ("BAD_ARGUMENTS", path)
+    assert call("validate", material=dict(orthotropic, hill=_HILL))["valid"]
+
+
+def test_the_user_library_file_is_named_in_the_result(call, user_library) -> None:
+    am.add_to_user_library(am.LibraryEntry(spec=am.MaterialSpec(
+        name="Yard plate", constants={"elastic_modulus": 210e9, "poisson_ratio": 0.3})))
+    assert call("library_list", text="yard")["user_library"] == str(user_library)
+    assert call("library_get", name="Yard plate")["user_library"] == str(user_library)
+    assert call("library_list", text="yard", include_user=False)["user_library"] is None

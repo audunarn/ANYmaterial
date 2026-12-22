@@ -187,7 +187,9 @@ anymcp serve --domains material
 
 Limits: all operations only read; the user library cannot be changed. The library
 operations read the user library file (`ANYMATERIAL_LIBRARY`, default
-`~/.anymaterial/materials.json`) unless `include_user` is false. Only RP-C208
+`~/.anymaterial/materials.json`) unless `include_user` is false. That file is
+configured by the user, never chosen by the caller, may lie outside the host's
+`--root` folders, and is named in the result as `user_library`. Only RP-C208
 low-fractile curves are built in.
 
 ## Scope
