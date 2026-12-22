@@ -52,6 +52,9 @@ anymaterial = "anymaterial.__main__:main"
 [project.gui-scripts]
 anymaterial-gui = "anymaterial.gui:main"
 
+[project.entry-points."anymcp.providers"]
+material = "anymaterial.mcp_provider:provider"
+
 [project.urls]
 Homepage = "https://github.com/audunarn/ANYmaterial"
 Repository = "https://github.com/audunarn/ANYmaterial"
