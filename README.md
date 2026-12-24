@@ -177,12 +177,12 @@ host decides how its dropdown or project model stores the selected material.
 
 ## Use from an LLM (MCP)
 
-The package provides the `material` domain to the `anymcp` host (entry point group
-`anymcp.providers`); it needs no extra dependency. Operations: `grades`,
+The package provides the `material` domain to the `anyxmcp` host (entry point group
+`anyxmcp.providers`); it needs no extra dependency. Operations: `grades`,
 `steel_properties`, `hardening_curve`, `library_list`, `library_get`, `validate`.
 
 ```console
-anymcp serve --domains material
+anyxmcp serve --domains material
 ```
 
 Limits: all operations only read; the user library cannot be changed. The library

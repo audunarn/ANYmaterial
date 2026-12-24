@@ -18,8 +18,8 @@ def call():
 
 
 def test_conforms() -> None:
-    pytest.importorskip("anymcp")
-    from anymcp.check import check_target
+    pytest.importorskip("anyxmcp")
+    from anyxmcp.check import check_target
 
     assert check_target("material", TARGET) == []
 
