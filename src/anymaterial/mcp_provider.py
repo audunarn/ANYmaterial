@@ -4,7 +4,7 @@ Exposes the RP-C208 steel grades and properties, hardening-curve sampling, the
 material library (list, get) and validation of a material description, all in SI
 units.  Nothing writes: there is no operation that changes the user library.
 
-The module describes operations as plain data for the ``anymcp.providers``
+The module describes operations as plain data for the ``anyxmcp.providers``
 contract, version 1.  It imports no MCP or LLM package and no numerics until a
 call needs them.
 """
